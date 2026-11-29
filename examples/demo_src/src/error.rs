@@ -7,10 +7,9 @@
 //
 // This file was created as part of a University of St Andrews Computer Science BSC Senior Honours Dissertation Project.
 
-/// Use the error-chain system to allow handling IO and sACN errors chained together.
-/// `error_chain!` macro automatically creates the Error / `ErrorKind` / Result required to use the Errors/external errors below with error-chain.
+/// `DemoError` wraps the sACN and standard library errors the demo can hit, so they can all be returned with `?`.
 ///
-/// Sacn create errors are wrapped in `Sacn(::sacn::error::errors::Error)`.
+/// sACN crate errors are wrapped in `Sacn(::sacn::error::errors::SacnError)`.
 ///
 /// Std io errors are wrapped in `Io(::std::io::Error)`.
 ///

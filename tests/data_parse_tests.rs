@@ -15,7 +15,6 @@ pub mod data_parse_tests {
 use sacn::packet::*;
 use uuid::Uuid;
 
-/// Uses the sACN error-chain errors.
 use sacn::error::errors::*;
 use sacn::sacn_parse_pack_error;
 

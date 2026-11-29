@@ -205,7 +205,7 @@ impl SacnSource {
     ///
     /// # Errors
     /// Io: Returned if the underlying UDP socket cannot be created and bound or if the thread used for sending periodic
-    ///     discovery adverts fails to be created. Causes can be distinguished by looking at the error chain.
+    ///     discovery adverts fails to be created. Causes can be distinguished by the wrapped `std::io::Error`.
     ///
     /// `UnsupportedIpVersion`: Returned if the `SocketAddr` is not IPv4 or IPv6.
     ///
@@ -1603,8 +1603,7 @@ fn unlock_internal(
         Err(_) => {
             // The PoisonError returned doesn't contain further information and just allows access to the internal potentially inconsistent sender which
             // shouldn't be exposed to the user (as its internal and would have no use).
-            // Cannot directly return the PoisonError due to PoisonError using a different error system to other std modules which doesn't work with
-            // error_chain.
+            // The PoisonError also can't be returned directly, as it borrows the guard and so can't be stored in a `SacnError`.
             Err(SacnError::SourceCorrupt("Mutex poisoned".to_string()))
         }
         Ok(lock) => Ok(lock),
@@ -1630,8 +1629,7 @@ fn unlock_internal_mut(
         Err(_) => {
             // The PoisonError returned doesn't contain further information and just allows access to the internal potentially inconsistent sender which
             // shouldn't be exposed to the user (as its internal and would have no use).
-            // Cannot directly return the PoisonError due to PoisonError using a different error system to other std modules which doesn't work with
-            // error_chain.
+            // The PoisonError also can't be returned directly, as it borrows the guard and so can't be stored in a `SacnError`.
             Err(SacnError::SourceCorrupt("Mutex poisoned".to_string()))
         }
         Ok(lock) => Ok(lock),

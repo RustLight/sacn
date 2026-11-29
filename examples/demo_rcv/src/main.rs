@@ -1,6 +1,3 @@
-#![recursion_limit = "1024"]
-// Recursion limit for error-chain, value used as recommended by the crates documentation.
-
 // Copyright 2020 sacn Developers
 //
 // Licensed under the Apache License, Version 2.0, <LICENSE-APACHE or
@@ -24,7 +21,7 @@
 //! Note the lack of top level constant strings used in the place of output format strings is due to a limitation in rust where the format string cannot be a
 //! const.
 
-/// The demo itself utilises a small error-chain which wraps the errors from the sACN crate and a few standard crates.
+/// The demo's own error type, which wraps the errors from the sACN crate and a few standard crates.
 pub mod error;
 use error::errors::{DemoError, Result};
 
@@ -223,7 +220,6 @@ fn handle_input(dmx_recv: &mut SacnReceiver) -> Result<bool> {
                         Some(Duration::from_secs(timeout_secs))
                     };
 
-                    // https://docs.rs/error-chain/0.12.2/error_chain/ (08/03/2020)
                     let res = dmx_recv.recv(timeout).map_err(|e| e.into());
                     print_recv(res);
                 }

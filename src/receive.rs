@@ -477,8 +477,7 @@ impl SacnReceiver {
     /// This merge function is called if data is waiting for a universe e.g. for synchronisation and then further data for that universe with the same
     /// synchronisation address arrives.
     ///
-    /// This merge function MUST return a `DmxMergeError` if there is a problem merging. This error can optionally encapsulate further errors using the Error-chain system
-    ///     to provide a more informative backtrace.
+    /// This merge function MUST return a `DmxMergeError` if there is a problem merging.
     ///
     /// Arguments:
     /// func: The merge function to use. Should take 2 `DMXData` references as arguments and return a `Result<DMXData>`.
