@@ -201,8 +201,7 @@ pub mod errors {
         #[error("Source not found: {0}")]
         SourceNotFound(Uuid),
 
-        /// Thrown to indicate that the operation attempted is unsupported on the current OS
-        /// For example this is used to indicate that multicast-IPv6 isn't supported current on Windows.
+        /// Thrown to indicate that the operation attempted is unsupported on the current OS.
         ///
         /// # Arguments
         /// String: A message describing why this error was returned / the operation that was not supported.
@@ -242,5 +241,14 @@ pub mod errors {
             "Attempting to receive data with no data universes registered, an infinite timeout and no discovery announcements"
         )]
         NoDataUniversesRegistered(),
+
+        /// Returned if a network interface given to `set_multicast_interfaces`, `SacnReceiver::with_interfaces` or
+        /// `SacnReceiver::from_socket` can't be used: no interface of this host matches it, or the matching interface
+        /// has no address of the socket's IP version. See [`crate::interface::NetworkInterface`].
+        ///
+        /// # Arguments
+        /// String: A message naming the interface and why it couldn't be used.
+        #[error("Network interface not found: {0}")]
+        InterfaceNotFound(String),
     }
 }

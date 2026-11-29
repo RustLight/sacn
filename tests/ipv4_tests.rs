@@ -4134,7 +4134,7 @@ pub mod interface_selection {
         let err = src
             .set_multicast_interfaces(&["no-such-interface-xyz".into()])
             .unwrap_err();
-        assert!(matches!(err, SacnError::Io(e) if e.kind() == std::io::ErrorKind::NotFound));
+        assert!(matches!(err, SacnError::InterfaceNotFound(_)));
 
         let mut rcv = SacnReceiver::with_ip(
             SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), ACN_SDT_MULTICAST_PORT),
@@ -4289,7 +4289,7 @@ pub mod interface_selection {
             &["no-such-interface-xyz".into()],
         )
         .unwrap_err();
-        assert!(matches!(err, SacnError::Io(e) if e.kind() == std::io::ErrorKind::NotFound));
+        assert!(matches!(err, SacnError::InterfaceNotFound(_)));
     }
 
     /// The operating system's default interface for multicast is the loopback interface here (`run_isolated.sh` routes

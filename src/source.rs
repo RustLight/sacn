@@ -676,8 +676,10 @@ impl SacnSource {
     /// ```
     ///
     /// # Errors
-    /// Io: Returned with kind `NotFound` if an interface doesn't exist or has no address of the source's IP version, in
-    /// which case the interfaces are left unchanged. Also returned if the socket's multicast interface can't be reset.
+    /// `InterfaceNotFound`: Returned if an interface doesn't exist or has no address of the source's IP version, in
+    /// which case the interfaces are left unchanged.
+    ///
+    /// Io: Returned if the socket's multicast interface can't be reset, or the host's interfaces can't be listed.
     ///
     /// `IpVersionError`: Returned if an interface is given by an address of the other IP version.
     ///
