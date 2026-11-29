@@ -460,8 +460,6 @@
 
 #![doc(html_root_url = "https://docs.rs/sacn/")]
 // #![warn(missing_docs)]
-// Recursion limit for error_chain.
-#![recursion_limit = "1024"]
 
 // Internal logging macros. With the `logging` feature they forward to the `log` crate. Without it they compile to nothing,
 // but still type-check their arguments so that values used only for logging don't cause unused-variable warnings.
@@ -478,9 +476,8 @@ macro_rules! log_debug { ($($arg:tt)+) => { if false { let _ = format_args!($($a
 #[cfg(not(feature = "logging"))]
 macro_rules! log_trace { ($($arg:tt)+) => { if false { let _ = format_args!($($arg)+); } } }
 
-/// The errors within the sACN crate related to parse/pack errors.
-/// Error-chain is used for errors within the library to allow chaining errors together to provide more informative backtraces.
-/// This completely replaces the old error system (sACN crate version 0.4.4) which relied on a simple Enum model without proper backtraces.
+/// The errors returned when an sACN packet can't be parsed or packed, see `ParsePacketError`.
+/// They are also reachable through `SacnError::SacnParsePackError`.
 pub mod sacn_parse_pack_error;
 
 /// The errors used within the sACN crate, parse/pack errors are seperated out into sacn_parse_pack_error.

@@ -7,19 +7,17 @@
 //
 // This file is based on an earlier error.rs created as part of a University of St Andrews Computer Science BSC Senior Honours Dissertation Project.
 
-//! The errors used within the SacnLibrary. The ErrorKind subsection of this within the documentation contains details of all the errors.
+//! The errors used within the sACN crate. `SacnError` lists all of them.
 //!
-//! Errors from external sources are wrapped within thiserror.
+//! Errors from other crates are wrapped in a `SacnError` variant, which converts from them with `?` and exposes the
+//! original through `std::error::Error::source`:
 //!
-//! Io errors from std::io::Error are wrapped within Io(::std::io::Error)
+//! - `std::io::Error` is wrapped in `Io`.
+//! - `std::str::Utf8Error` is wrapped in `Str`.
+//! - `uuid::Error` is wrapped in `Uuid`.
 //!
-//! String errors from std::str::Utf8Error are wrapped within Str(::std::str::Utf8Error)
-//!
-//! Uuid errors from uuid::ParseError are wrapped within Uuid(uuid::ParseError)
-//!
-//! ParsePack related errors come within their own family wrapped inside this error to allow easy matching (can just match for SacnParsePackError rather than a specific).
-//!
-//! SacnParsePackError(sacn_parse_pack_error::Error, sacn_parse_pack_error::ErrorKind)
+//! Parse/pack errors have their own enum, `ParsePacketError`, wrapped in `SacnParsePackError`, so all of them can be
+//! matched with a single arm.
 
 pub mod errors {
     use crate::sacn_parse_pack_error::ParsePacketError;
@@ -209,7 +207,7 @@ pub mod errors {
         #[error("Operation attempted is unsupported on the current OS: {0}")]
         OsOperationUnsupported(String),
 
-        /// Thrown to indicate that the source has corrupted for the reason specified by the error chain.
+        /// Thrown to indicate that the source has corrupted, for the reason given in the message.
         /// This is currently only thrown if the source mutex is poisoned by a thread with access panic-ing.
         /// This prevents the panic propagating to the user of this library and allows them to handle it appropriately
         /// such as by creating a new source.
