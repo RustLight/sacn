@@ -528,9 +528,11 @@ impl SacnReceiver {
     /// ```
     ///
     /// # Errors
-    /// Io: Returned with kind `NotFound` if an interface doesn't exist or has no address of the receiver's IP
-    /// version, in which case nothing is changed. Also returned if a group can't be joined on a new interface, in which
-    /// case the new interfaces are kept and the group is joined again by the next `set_multicast_interfaces` call.
+    /// `InterfaceNotFound`: Returned if an interface doesn't exist or has no address of the receiver's IP version, in
+    /// which case nothing is changed.
+    ///
+    /// Io: Returned if the host's interfaces can't be listed, or if a group can't be joined on a new interface, in
+    /// which case the new interfaces are kept and the group is joined again by the next `set_multicast_interfaces` call.
     ///
     /// `IpVersionError`: Returned if an interface is given by an address of the other IP version.
     pub fn set_multicast_interfaces(&mut self, interfaces: &[NetworkInterface]) -> Result<()> {

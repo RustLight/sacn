@@ -147,7 +147,7 @@ pub(crate) enum MulticastIf {
 /// Resolves the given interfaces for a socket of the given IP version, looking them up among this host's interfaces.
 ///
 /// # Errors
-/// Io (`NotFound`): Returned if an interface doesn't exist, or has no address of the socket's IP version.
+/// `InterfaceNotFound`: Returned if an interface doesn't exist, or has no address of the socket's IP version.
 ///
 /// `IpVersionError`: Returned if an interface is given by an address of the other IP version.
 pub(crate) fn resolve(interfaces: &[NetworkInterface], ipv6: bool) -> Result<Vec<ResolvedIf>> {
@@ -300,7 +300,7 @@ fn resolve_info(
 }
 
 fn not_found(msg: String) -> SacnError {
-    SacnError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, msg))
+    SacnError::InterfaceNotFound(msg)
 }
 
 #[cfg(test)]
@@ -332,7 +332,7 @@ mod tests {
     }
 
     fn is_not_found(r: Result<Vec<MulticastIf>>) -> bool {
-        matches!(r, Err(SacnError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound)
+        matches!(r, Err(SacnError::InterfaceNotFound(_)))
     }
 
     #[test]
