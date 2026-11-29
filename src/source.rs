@@ -15,6 +15,7 @@
 //
 
 use crate::error::errors::*;
+use crate::interface::{self, MulticastIf, NetworkInterface};
 use crate::packet::*;
 
 use std::cell::RefCell;
@@ -27,7 +28,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Socket2 used to create the underlying UDP socket that sACN is sent on.
-use socket2::{Domain, Socket, Type};
+use socket2::{Domain, SockAddr, Socket, Type};
 
 /// UUID library used to handle the UUID's used in the CID fields.
 use uuid::Uuid;
@@ -133,6 +134,10 @@ struct SacnSourceInternal {
 
     /// Flag that is set to True to indicate that the source is sending periodic universe discovery packets.
     is_sending_discovery: bool,
+
+    /// The interfaces that multicast packets are sent on, each packet being sent once per interface.
+    /// Empty means the interface chosen by the operating system.
+    multicast_interfaces: Vec<MulticastIf>,
 }
 
 impl SacnSource {
@@ -206,15 +211,70 @@ impl SacnSource {
     ///
     /// `MalformedSourceName`: Returned if the given source name is longer than the maximum allowed size of `E131_SOURCE_NAME_MAX_LENGTH` (63 bytes, leaving room for the null terminator).
     pub fn with_cid_ip(name: &str, cid: Uuid, ip: SocketAddr) -> Result<SacnSource> {
-        if name.len() > E131_SOURCE_NAME_MAX_LENGTH {
-            return Err(SacnError::MalformedSourceName(
-                "Source name provided is longer than maximum allowed".to_string(),
-            ));
-        }
+        check_source_name(name)?;
+        SacnSource::start(SacnSourceInternal::with_cid_ip(name, cid, ip)?)
+    }
 
+    /// Constructs a new `SacnSource` with the given name that sends on a socket the caller has created, for example to
+    /// set socket options this library doesn't expose. This generates a new CID automatically using random values.
+    ///
+    /// The socket must be bound, and it is used as given apart from these changes:
+    /// - It is put in blocking mode.
+    /// - If interfaces are chosen with [`set_multicast_interfaces`](Self::set_multicast_interfaces), its multicast
+    ///   interface (`IP_MULTICAST_IF` or `IPV6_MULTICAST_IF`) is set before each multicast send.
+    /// - [`set_ttl`](Self::set_ttl), [`set_multicast_ttl`](Self::set_multicast_ttl),
+    ///   [`set_multicast_loop_v4`](Self::set_multicast_loop_v4) and similar methods change its options as usual.
+    ///
+    /// Avoid binding it to `ACN_SDT_MULTICAST_PORT` if a `SacnReceiver` may run on the same host, as explained in
+    /// [`with_ip`](Self::with_ip).
+    ///
+    /// # Examples
+    /// Using [`socket2`](https://docs.rs/socket2) to mark packets for priority on a network that uses DSCP, then
+    /// handing the socket over:
+    /// ```no_run
+    /// use sacn::source::SacnSource;
+    /// use socket2::{Domain, Socket, Type};
+    /// use std::net::SocketAddr;
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+    /// socket.set_tos_v4(46 << 2)?; // DSCP 46 (Expedited Forwarding).
+    /// socket.bind(&SocketAddr::from(([0, 0, 0, 0], 0)).into())?;
+    ///
+    /// let mut src = SacnSource::from_socket("My lighting desk", socket.into())?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    /// Io: Returned if the socket's address can't be read or it can't be put in blocking mode, or if the thread used
+    ///     for sending periodic discovery adverts fails to be created.
+    ///
+    /// `MalformedSourceName`: Returned if the given source name is longer than the maximum allowed size of
+    /// `E131_SOURCE_NAME_MAX_LENGTH`.
+    pub fn from_socket(name: &str, socket: std::net::UdpSocket) -> Result<SacnSource> {
+        SacnSource::with_cid_socket(name, Uuid::new_v4(), socket)
+    }
+
+    /// Constructs a new `SacnSource` with the given name and CID that sends on a socket the caller has created. See
+    /// [`from_socket`](Self::from_socket).
+    ///
+    /// # Errors
+    /// See [`from_socket`](Self::from_socket).
+    pub fn with_cid_socket(
+        name: &str,
+        cid: Uuid,
+        socket: std::net::UdpSocket,
+    ) -> Result<SacnSource> {
+        check_source_name(name)?;
+        SacnSource::start(SacnSourceInternal::from_socket(name, cid, socket.into())?)
+    }
+
+    /// Starts the update thread for the given internal source and wraps both in a `SacnSource`.
+    fn start(internal: SacnSourceInternal) -> Result<SacnSource> {
         let trd_builder = thread::Builder::new().name(SND_UPDATE_THREAD_NAME.into());
 
-        let internal_src = Arc::new(Mutex::new(SacnSourceInternal::with_cid_ip(name, cid, ip)?));
+        let internal_src = Arc::new(Mutex::new(internal));
 
         let mut trd_src = internal_src.clone();
 
@@ -591,6 +651,42 @@ impl SacnSource {
         unlock_internal_mut(&mut self.internal)?.set_multicast_loop(multicast_loop)
     }
 
+    /// Sets the network interfaces that multicast packets (data, synchronisation, termination and universe discovery)
+    /// are sent on. Each packet is sent once on each interface. Unicast packets aren't affected: they follow the
+    /// operating system's routing table.
+    ///
+    /// By default, and when given an empty list, packets are sent once on the interface the operating system chooses.
+    ///
+    /// Interfaces are given by name, index or one of their addresses, or as [`NetworkInterface::All`] for every
+    /// interface that is up and isn't loopback; see [`NetworkInterface`].
+    ///
+    /// IPv4 identifies an interface to the operating system by one of its addresses, so an IPv4 source uses the address
+    /// that was given, or the interface's first IPv4 address for an interface given by name or index. On Linux,
+    /// packets sent on it carry that address as their source address unless the source was bound to a specific
+    /// address. IPv6 identifies an interface by its index, so no address is chosen, but the interface must have an
+    /// IPv6 address (a link-local one is enough).
+    ///
+    /// # Examples
+    /// ```no_run
+    /// use sacn::interface::NetworkInterface;
+    /// use sacn::source::SacnSource;
+    ///
+    /// let mut src = SacnSource::new_v4("Source").unwrap();
+    /// src.set_multicast_interfaces(&["eth0".into(), "eth1".into()]).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    /// Io: Returned with kind `NotFound` if an interface doesn't exist or has no address of the source's IP version, in
+    /// which case the interfaces are left unchanged. Also returned if the socket's multicast interface can't be reset.
+    ///
+    /// `IpVersionError`: Returned if an interface is given by an address of the other IP version.
+    ///
+    /// `SourceCorrupt`: Returned if the Mutex used to control access to the internal sender is poisoned by a thread encountering
+    /// a panic while accessing causing the source to be left in a potentially inconsistent state.
+    pub fn set_multicast_interfaces(&mut self, interfaces: &[NetworkInterface]) -> Result<()> {
+        unlock_internal_mut(&mut self.internal)?.set_multicast_interfaces(interfaces)
+    }
+
     /// Returns true if multicast loop is enabled, false if not.
     ///
     /// # Errors
@@ -651,6 +747,19 @@ impl Drop for SacnSource {
     }
 }
 
+/// Checks that the given source name fits in a packet.
+///
+/// # Errors
+/// `MalformedSourceName`: Returned if the name is longer than `E131_SOURCE_NAME_MAX_LENGTH`.
+fn check_source_name(name: &str) -> Result<()> {
+    if name.len() > E131_SOURCE_NAME_MAX_LENGTH {
+        return Err(SacnError::MalformedSourceName(
+            "Source name provided is longer than maximum allowed".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 impl SacnSourceInternal {
     /// Constructs a new `SacnSourceInternal` with DMX START code set to 0 with specified CID and binding IP address.
     ///
@@ -686,9 +795,30 @@ impl SacnSourceInternal {
         socket.set_reuse_address(true)?;
         socket.bind(&ip.into())?;
 
-        let ds = SacnSourceInternal {
+        Ok(SacnSourceInternal::with_socket(name, cid, socket, ip))
+    }
+
+    /// Constructs a new `SacnSourceInternal` that sends on the given bound socket, putting it in blocking mode.
+    ///
+    /// # Errors
+    /// Io: Returned if the socket's address can't be read or it can't be put in blocking mode.
+    ///
+    /// `UnsupportedIpVersion`: Returned if the socket isn't bound to an IPv4 or IPv6 address.
+    fn from_socket(name: &str, cid: Uuid, socket: Socket) -> Result<SacnSourceInternal> {
+        let addr = socket.local_addr()?.as_socket().ok_or_else(|| {
+            SacnError::UnsupportedIpVersion(
+                "Socket given to SacnSource is not bound to an IPv4 or IPv6 address".to_string(),
+            )
+        })?;
+        socket.set_nonblocking(false)?;
+        Ok(SacnSourceInternal::with_socket(name, cid, socket, addr))
+    }
+
+    /// Constructs a new `SacnSourceInternal` around a socket that is already set up and bound to `addr`.
+    fn with_socket(name: &str, cid: Uuid, socket: Socket, addr: SocketAddr) -> SacnSourceInternal {
+        SacnSourceInternal {
             socket,
-            addr: ip,
+            addr,
             cid,
             name: name.to_string(),
             preview_data: false,
@@ -699,9 +829,8 @@ impl SacnSourceInternal {
             running: true,
             last_discovery_advert_timestamp: Instant::now(),
             is_sending_discovery: true,
-        };
-
-        Ok(ds)
+            multicast_interfaces: Vec::new(),
+        }
     }
 
     /// Sets the `is_sending_discovery` flag to the given value.
@@ -970,8 +1099,7 @@ impl SacnSourceInternal {
                 universe_to_ipv4_multicast_addr(universe)?
             };
 
-            self.socket
-                .send_to(&packet.pack_alloc().unwrap(), &dst)
+            self.send_multicast(&packet.pack_alloc().unwrap(), &dst)
                 .map_err(|e| {
                     std::io::Error::new(e.kind(), "Failed to send data multicast on socket")
                 })?;
@@ -1007,9 +1135,7 @@ impl SacnSourceInternal {
     fn send_sync_packet(&self, universe: u16, dst_ip: Option<SocketAddr>) -> Result<()> {
         is_data_universe_in_range(universe)?;
 
-        let ip = if let Some(dst) = dst_ip {
-            dst.into()
-        } else if self.addr.is_ipv6() {
+        let multicast_addr = if self.addr.is_ipv6() {
             universe_to_ipv6_multicast_addr(universe)?
         } else {
             universe_to_ipv4_multicast_addr(universe)?
@@ -1030,9 +1156,12 @@ impl SacnSourceInternal {
             },
         };
         log_trace!("Sending sACN sync packet: sync address {universe}, sequence {sequence}");
-        self.socket
-            .send_to(&packet.pack_alloc()?, &ip)
-            .map_err(|e| std::io::Error::new(e.kind(), "Failed to send sync packet on socket"))?;
+        let buf = packet.pack_alloc()?;
+        match dst_ip {
+            Some(dst) => self.socket.send_to(&buf, &dst.into()).map(|_| ()),
+            None => self.send_multicast(&buf, &multicast_addr),
+        }
+        .map_err(|e| std::io::Error::new(e.kind(), "Failed to send sync packet on socket"))?;
 
         if sequence == 255 {
             sequence = 0;
@@ -1066,15 +1195,10 @@ impl SacnSourceInternal {
     ) -> Result<()> {
         self.universe_allowed(&universe)?;
 
-        let ip = match dst_ip {
-            Some(x) => x.into(),
-            None => {
-                if self.addr.is_ipv6() {
-                    universe_to_ipv6_multicast_addr(universe)?
-                } else {
-                    universe_to_ipv4_multicast_addr(universe)?
-                }
-            }
+        let multicast_addr = if self.addr.is_ipv6() {
+            universe_to_ipv6_multicast_addr(universe)?
+        } else {
+            universe_to_ipv4_multicast_addr(universe)?
         };
 
         let mut sequence = match self.data_sequences.borrow_mut().remove(&universe) {
@@ -1105,7 +1229,12 @@ impl SacnSourceInternal {
         log_trace!(
             "Sending sACN stream termination packet: universe {universe}, sequence {sequence}"
         );
-        self.socket.send_to(res, &ip)?;
+        match dst_ip {
+            Some(dst) => {
+                self.socket.send_to(res, &dst.into())?;
+            }
+            None => self.send_multicast(res, &multicast_addr)?,
+        }
 
         if sequence == 255 {
             sequence = 0;
@@ -1268,8 +1397,54 @@ impl SacnSourceInternal {
             "Sending sACN universe discovery page {page} of {last_page} with {} universes",
             universes.len()
         );
-        self.socket.send_to(&packet.pack_alloc()?, &ip)?;
+        self.send_multicast(&packet.pack_alloc()?, &ip)?;
 
+        Ok(())
+    }
+
+    /// Sends the given packet to the given multicast address once on each of the source's multicast interfaces, or once
+    /// on the interface chosen by the operating system if none are set.
+    ///
+    /// A failure on one interface doesn't stop the packet being sent on the others; the first error is returned.
+    ///
+    /// # Errors
+    /// Io: Returned if the packet fails to be sent on the socket, or the socket's multicast interface can't be set.
+    fn send_multicast(&self, buf: &[u8], dst: &SockAddr) -> std::io::Result<()> {
+        if self.multicast_interfaces.is_empty() {
+            return self.socket.send_to(buf, dst).map(|_| ());
+        }
+
+        let mut result = Ok(());
+        for iface in &self.multicast_interfaces {
+            let sent = match iface {
+                MulticastIf::V4(addr) => self.socket.set_multicast_if_v4(addr),
+                MulticastIf::V6(index) => self.socket.set_multicast_if_v6(*index),
+            }
+            .and_then(|()| self.socket.send_to(buf, dst));
+            if let Err(e) = sent
+                && result.is_ok()
+            {
+                result = Err(e);
+            }
+        }
+        result
+    }
+
+    /// Sets the network interfaces that multicast packets are sent on. See `SacnSource::set_multicast_interfaces`.
+    fn set_multicast_interfaces(&mut self, interfaces: &[NetworkInterface]) -> Result<()> {
+        let resolved: Vec<MulticastIf> = interface::resolve(interfaces, self.addr.is_ipv6())?
+            .into_iter()
+            .map(|r| r.mcast)
+            .collect();
+        if resolved.is_empty() {
+            // Hand the choice of interface back to the operating system.
+            if self.addr.is_ipv6() {
+                self.socket.set_multicast_if_v6(0)?;
+            } else {
+                self.socket.set_multicast_if_v4(&Ipv4Addr::UNSPECIFIED)?;
+            }
+        }
+        self.multicast_interfaces = resolved;
         Ok(())
     }
 
